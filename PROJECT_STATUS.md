@@ -1,9 +1,5 @@
-# YouBike V1.0 進度
+# V1.0 TASK-003
 
-TASK-002 依 [Final 符號](input/YouBike_V1.0_Model_Notation_Final.md) 和 [Final 模型](model/YouBike_V1.0_Mathematical_Model_Final.md) 開發。正式[距離矩陣與來源](input/distance_matrix.md)已納入，17 項 Python 測試通過，已生成 S1、S2 資料並以 CP-SAT 交叉求解。
+S3 依研究者最新決策，採 EXP003 最佳已知可行值 94.08 min、275.88208 CU 正規化，時間與成本各半。此設定取代歷史文件的全域最優參考值要求。原限制式不變。
 
-[驗收紀錄與命令](model/TASK002_Acceptance.md) · [交叉求解比較](results/task002/comparison.csv)
-
-雲端無 GAMS，仍待 GAMS 小例、正式編譯求解與最優性證明。S3 需兩個已證明的正最優值。停在 TASK-002。
-
-加速版入口為 scripts/fast.py，搭配 model/fast.gms。21 項測試通過，Python HiGHS 與 SCIP 已驗證完整起始解。[最新比較](results/task002-fast/comparison.csv) 仍為限時可行解，待本機 GAMS 驗證及最優性證明。
+[比較表](results/task003/comparison.csv) 的 S3 為通過逐列驗證及重播的 S1 起始方案，尚無正式求解 Gap。雲端無 GAMS。本機執行 `python scripts/fast.py --gams "C:\GAMS\54\gams.exe"`，預設 HiGHS、300 秒、10%。Colab 使用 `!python scripts/fast.py --prepare`。離線使用 `python scripts/fast.py --decode <S3原始CSV路徑>`。每次輸出至新建的 output/fast-*，以終端印出的路徑為準。

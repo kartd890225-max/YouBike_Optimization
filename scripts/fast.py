@@ -1,4 +1,4 @@
-"""TASK-002. Generate the same sparse MILP for GAMS, PySCIPOpt or highspy."""
+"""TASK-003. Generate the same sparse MILP for GAMS, PySCIPOpt or highspy."""
 import argparse
 import csv
 import math
@@ -235,6 +235,7 @@ def native(m,backend,folder,seconds):
         solver.hideOutput()
         solver.setLogfile(log)
         solver.setRealParam('limits/time',seconds)
+        solver.setRealParam('limits/gap',.1)
         variables = {k:solver.addVar(k,t,lb,ub) for k,(t,lb,ub,_) in m.cols.items()}
         for terms,rhs,equal in m.rows:
             expr = sc.quicksum(v*variables[k] for k,v in terms.items())
@@ -252,7 +253,7 @@ def native(m,backend,folder,seconds):
     solver.setOptionValue('log_to_console',False)
     solver.setOptionValue('log_file',log)
     solver.setOptionValue('time_limit',seconds)
-    solver.setOptionValue('mip_rel_gap',0.)
+    solver.setOptionValue('mip_rel_gap',.1)
     solver.setOptionValue('mip_abs_gap',0.)
     solver.setOptionValue('threads',4)
     index = {k:i for i,k in enumerate(m.cols)}
@@ -312,17 +313,28 @@ def emit(m,folder):
 def gams(m,args,folder):
     emit(m,folder)
     solver = args.solver
-    (folder/(solver+'.opt')).write_text('mipstart 1\n',encoding='ascii')
     subprocess.run([args.gams,str(ROOT/'model/fast.gms'),'mip='+solver,'reslim='+str(args.seconds),
                     'lo=4','o=solve.lst','lf=solve.log'],cwd=folder,check=True)
-    with (folder/'raw.csv').open() as f:
+    return read_raw(folder/'raw.csv',m)
+
+
+def read_raw(path,m):
+    with path.open(encoding='utf-8-sig',newline='') as f:
         reader = csv.reader(f)
-        solve,status,obj,dual = next(reader)
+        solve,status,obj,dual = (x.strip() for x in next(reader))
         check(int(status) not in (4,5,10,19),'infeasible contradicts verified start')
-        v = {k.strip():float(x) for k,x in reader}
-        if v:
-            check(abs(v['z']-float(obj))<EPS,'GAMS objective')
-        return f'{solve}/{status}',float(dual),v or None
+        values = {}
+        for key,value in reader:
+            key = key.strip()
+            check(key not in values,'duplicate column '+key)
+            values[key] = float(value)
+        if status in ('1','8'):
+            check(values.keys()==m.cols.keys(),'missing or unexpected raw columns')
+            m.verify(values)
+            check(abs(values['z']-float(obj))<EPS,'GAMS objective')
+        else:
+            check(not values,'unexpected solution for model status')
+        return f'{solve}/{status}',float(dual),values or None
 
 
 def proven_optimum(status,source,t,reported,z,bound):
@@ -330,59 +342,102 @@ def proven_optimum(status,source,t,reported,z,bound):
             and abs(reported-t)<EPS and abs(z-bound)<EPS)
 
 
+EXP = ROOT/'results/task002-gams/EXP003'
+TIME_REF, COST_REF = 94.08, 275.88208
+A, B = .5/TIME_REF, .5/COST_REF
+
+
+def score(report):
+    return A*report[0]+B*report[1]
+
+
+def verify_solution(m,counts,v,a,b):
+    m.verify(v)
+    rows = decode(v,counts)
+    report = replay(DIST,rows)
+    t,c = report[:2]
+    check(v['t']>=t-EPS and abs(a*t+b*c+(a+.9*b)*(v['t']-t)-v['z'])<EPS,
+          'objective replay')
+    return rows,report
+
+
+def comparison(name,status,source,report,bound):
+    t,c = report[:2]
+    z = {'S1':t,'S2':c,'S3':score(report)}[name]
+    if bound is not None:
+        check(math.isfinite(bound) and bound<=z+EPS,'invalid bound')
+    gap = max(0,z-bound)/z if bound is not None else None
+    crews = report[5]
+    return [name,status,source,t,c,score(report),z,bound,gap,
+            gap<=.1 if gap is not None else None,sum(r[3] for r in crews),
+            sum(r[5] for r in crews),sum(r[6] for r in crews),TIME_REF,COST_REF]
+
+
+def exp003():
+    plans,summary = {},[]
+    for name,a,b,ref in [('S1',1,0,TIME_REF),('S2',0,1,COST_REF)]:
+        m,n,_,_ = build(a,b,seed(name))
+        status,bound,v = read_raw(EXP/name/'raw.csv',m)
+        check(v is not None,'missing EXP003 solution')
+        plans[name] = verify_solution(m,n,v,a,b)
+        report = plans[name][1]
+        check(abs(a*report[0]+b*report[1]-ref)<EPS,'EXP003 reference mismatch')
+        summary.append(comparison(name,status,'EXP003',report,bound))
+    best = min(plans,key=lambda k:score(plans[k][1]))
+    return plans[best],best,summary
+
+
 def main():
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description='S3 with fixed best-known feasible EXP003 references')
+    p.add_argument('--scenario',choices=['S1','S2','S3'],default='S3')
     p.add_argument('--gams',default='gams')
     p.add_argument('--solver',choices=['highs','scip'],default='highs')
-    p.add_argument('--native',action='store_true',help='use Python solver bindings instead of GAMS')
-    p.add_argument('--prepare',action='store_true')
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument('--native',action='store_true')
+    mode.add_argument('--prepare',action='store_true')
+    mode.add_argument('--decode',type=Path,metavar='RAW_CSV')
     p.add_argument('--seconds',type=int,default=300)
     args = p.parse_args()
     check(args.seconds>0,'seconds')
+    name = args.scenario
+    if name=='S3':
+        initial,best,summary = exp003()
+        a,b = A,B
+        source = 'EXP003 '+best+' seed'
+    else:
+        initial,best,summary = seed(name),name,[]
+        a,b = (1.,0.) if name=='S1' else (0.,1.)
+        source = 'TASK002 '+best+' seed'
+    def objective(report):
+        return a*report[0]+b*report[1]
+    m,counts,T,slots = build(a,b,initial)
     root = Path(tempfile.mkdtemp(prefix='fast-',dir=ROOT/'output'))
     print(root,flush=True)
-    seeds = [seed('S1'),seed('S2')]
-    summary,refs = [],{}
-    for name in ['S1','S2','S3']:
-        if name=='S3':
-            if len(refs)!=2:
-                print('S3 blocked: both positive optima required')
-                break
-            a,b = .5/refs['S1'],.5/refs['S2']
-        else:
-            a,b = (1.,0.) if name=='S1' else (0.,1.)
-        initial = min(seeds,key=lambda s:a*s[1][0]+b*s[1][1])
-        m,counts,T,slots = build(a,b,initial)
-        folder = root/name
-        folder.mkdir()
-        write(folder/'bounds.csv','RMaxV1 RMaxV2 RMaxV3 EvtMax TBound MTime rows columns TimeCoef CostCoef',
-              [[*[n+1 for n in counts],slots+1,T,T,len(m.rows),len(m.cols),a,b]])
-        (folder/'seed').mkdir()
-        export(folder/'seed',initial[1])
-        if args.prepare:
-            emit(m,folder)
-            continue
-        status,bound,v = native(m,args.solver,folder,args.seconds) if args.native else gams(m,args,folder)
-        source = 'solver' if v else 'seed'
-        if v is None:
-            v = m.start()
-        m.verify(v)
-        rows = decode(v,counts)
-        report = replay(DIST,rows)
-        t,c = report[:2]
-        z = a*t+b*c
-        check(abs(z+(a+.9*b)*(v['t']-t)-v['z'])<EPS and v['t']>=t-EPS,'objective replay')
-        check(math.isfinite(bound) and bound<=z+EPS,'invalid bound')
-        valid_lb = max(bound,m.cols['z'][1])
-        proven = proven_optimum(status,source,t,v['t'],z,bound)
-        if proven and name!='S3':
-            refs[name] = z
-        export(folder,report)
-        seeds.append((rows,report))
-        summary.append([name,args.solver,status,source,z,bound,valid_lb,max(0,z-valid_lb)/z,
-                        t,c,proven,refs.get('S1',''),refs.get('S2','')])
-        write(root/'comparison.csv','scenario solver status source feasible solverBound lowerBound gap tmax cost proven TimeRef CostRef',summary)
-        print(summary[-1],flush=True)
+    folder = root/name
+    (folder/'seed').mkdir(parents=True)
+    export(folder/'seed',initial[1])
+    write(folder/'bounds.csv','RMaxV1 RMaxV2 RMaxV3 EvtMax TBound MTime rows columns TimeCoef CostCoef seed upper lower',
+          [[*[n+1 for n in counts],slots+1,T,T,len(m.rows),len(m.cols),a,b,best,objective(initial[1]),m.cols['z'][1]]])
+    if args.prepare:
+        emit(m,folder)
+        status,bound,v = 'PREPARED',None,None
+    elif args.decode:
+        status,bound,v = read_raw(args.decode,m)
+    elif args.native:
+        status,bound,v = native(m,args.solver,folder,args.seconds)
+    else:
+        status,bound,v = gams(m,args,folder)
+    report = initial[1]
+    if v is not None:
+        _,candidate = verify_solution(m,counts,v,a,b)
+        if objective(candidate)<objective(report)-1e-10:
+            report,source = candidate,name+' solver'
+    elif bound is not None and (not math.isfinite(bound) or abs(bound)>=1e19):
+        bound = None
+    export(folder,report)
+    summary.append(comparison(name,status,source,report,bound))
+    write(root/'comparison.csv','scenario status source tmax cost z3 objective bestBound relativeGap gap10Met km serviceMin waitingMin TimeRef CostRef',summary)
+    print(summary[-1])
 
 
 if __name__=='__main__':

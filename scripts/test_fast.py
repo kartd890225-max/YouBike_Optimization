@@ -63,6 +63,37 @@ class TestCompact(unittest.TestCase):
                      ('solver',10,11,20,20),('solver',10,10,20,19)]:
             self.assertFalse(fast.proven_optimum('optimal',*args))
 
+    def test_exp003_normalization_and_decode(self):
+        import csv
+        from unittest.mock import patch
+        initial,best,summary = fast.exp003()
+        self.assertEqual(best,'S1')
+        self.assertEqual([r[1] for r in summary],['3/8','3/8'])
+        self.assertAlmostEqual(fast.score(initial[1]),1.0034643786939696)
+        model,counts,T,slots = fast.build(fast.A,fast.B,initial)
+        self.assertEqual((counts,slots),([17,17,17],20))
+        self.assertGreater(T,94.08)
+        with tempfile.TemporaryDirectory() as tmp:
+            # Synthetic raw-format fixture from the verified warm start, no solver.
+            raw = Path(tmp)/'raw.csv'
+            with raw.open('w',newline='') as f:
+                writer = csv.writer(f)
+                writer.writerow([3,8,model.start()['z'],.8])
+                writer.writerows(model.start().items())
+            out = Path(tmp)/'decoded'
+            with patch('sys.argv',['fast.py','--decode',str(raw)]), patch.object(
+                    fast.tempfile,'mkdtemp',return_value=str(out)), patch.object(
+                    fast.subprocess,'run',side_effect=AssertionError('must not solve')):
+                fast.main()
+            result = fast.read_csv(out/'comparison.csv')
+            self.assertEqual(result[2]['source'],'EXP003 S1 seed')
+            self.assertEqual(result[2]['gap10Met'],'False')
+            self.assertEqual(len(fast.read_csv(out/'S3/routes.csv')),18)
+            with raw.open('a') as f:
+                f.write('z,0\n')
+            with self.assertRaisesRegex(ValueError,'duplicate'):
+                fast.read_raw(raw,model)
+
     def test_combined_equations_only(self):
         # Algebra check only. No reference values supplied to a solve.
         m,*_ = fast.build(1,1,fast.seed('S1'))
