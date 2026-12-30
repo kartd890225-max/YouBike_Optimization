@@ -1,0 +1,25 @@
+# GAMS generated files
+*.lst
+*.lxi
+*.log
+*.gdx
+gamslice.txt
+gamscntr.dat
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Credentials
+.env
+.env.*
+*.key
+
+# Temporary files
+*.tmp
+*.bak
+
+# Generated outputs
+output/*
+!output/.gitkeep
