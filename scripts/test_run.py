@@ -98,6 +98,22 @@ class Replay(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'7x7'):
                 run.matrix(path)
 
+    def test_official_matrix(self):
+        path = run.ROOT/'input/distance_matrix.csv'
+        dist = run.matrix(path)
+        self.assertEqual(path.read_text().splitlines()[0], 'I,A,B,C,D,E,B1,O')
+        self.assertEqual(len(dist),49)
+        self.assertTrue(all(dist[j,i]==v and (i==j)==(v==0) for (i,j),v in dist.items()))
+        self.assertEqual(dist['O','C']/F(25,60),F('6.024'))
+        self.assertEqual(dist['B1','B'],F('0.67'))
+        self.assertEqual(bounds(dist,'S1')[:6], (F('265.28'),F('461.5872'),F('5.216'),51,151,F('265.28')))
+        self.assertEqual(bounds(dist,'S2')[3:6],(99,295,F('461.5872')/W))
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp)/'bad.csv'
+            bad.write_text(path.read_text().replace('1.89','1.88',1))
+            with self.assertRaisesRegex(ValueError,'asymmetric'):
+                run.matrix(bad)
+
     def test_s3_guard(self):
         with self.assertRaisesRegex(ValueError,'references'):
             bounds(D,'S3')

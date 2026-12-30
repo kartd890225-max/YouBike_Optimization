@@ -27,9 +27,11 @@ def matrix(path):
     with path.open(encoding='utf-8-sig', newline='') as stream:
         rows = list(csv.reader(stream))
     check(len(rows)==8 and all(len(r)==8 for r in rows), '7x7 with headers')
+    check(rows[0][0] in ('I','km'), 'expected I or km header')
     check(set(rows[0][1:])==set(CAP)=={r[0] for r in rows[1:]}, 'nodes')
     dist = {(r[0],j): F(v) for r in rows[1:] for j,v in zip(rows[0][1:],r[1:])}
     check(all(v>=0 and (i!=j or v==0) for (i,j),v in dist.items()), 'distance')
+    check(all(v==dist[j,i] for (i,j),v in dist.items()), 'asymmetric distance')
     return dist
 
 
@@ -127,7 +129,7 @@ def include(dist,info):
     t,c,delta,r,e,bound,a,b = info
     data = [f'Sets R /1*{r}/, Evt /1*{e}/, N /A,B,C,D,E,B1,O/, S(N) /A,B,C,D,E/,',
             ' BS(N) /B1/, O(N) /O/, V /V1,V2,V3/;',
-            'Scalars SPD /0.41666666666666667/, PT /2/, UT /2/, ST /3/, Wr /0.3/, Br /0.25/, Er /0.25/,',
+            'Scalars SPD, PT /2/, UT /2/, ST /3/, Wr /0.3/, Br /0.25/, Er /0.25/,',
             f' TimeCoef /{number(a)}/, CostCoef /{number(b)}/, TBound /{number(math.nextafter(float(bound),math.inf))}/, MTime;',
             'Parameters Init(V), ORG(N,V), MinB(N), MinE(N), TT(N,N);']
     for name,domain,values in [('Cap','N',CAP),('Inv','N',INV),('Load','V',LOAD),('Rate','V',RATE),
@@ -135,7 +137,7 @@ def include(dist,info):
         data.append(f'Parameter {name}({domain}) /')
         data.extend(f'{key} {value}' for key,value in values.items())
         data.append('/;')
-    data.extend(["ORG('O',V)=1; Init(V)=0; MTime=TBound;",
+    data.extend(["ORG('O',V)=1; Init(V)=0; SPD=25/60; MTime=TBound;",
                  'MinB(S)=ceil(Br*Cap(S)); MinE(S)=ceil(Er*Cap(S));',
                  'alias(N,Dest); TT(N,Dest)=Dist(N,Dest)/SPD;'])
     return '\n'.join(data)+'\n'
@@ -145,7 +147,8 @@ def write(path, header, rows):
     with path.open('w',newline='',encoding='utf-8') as stream:
         writer = csv.writer(stream)
         writer.writerow(header.split())
-        writer.writerows(rows)
+        for row in rows:
+            writer.writerow([float(v) if isinstance(v,F) else v for v in row])
 
 
 def export(folder,report):
